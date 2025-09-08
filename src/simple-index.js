@@ -551,7 +551,12 @@ class OutreachMCPServer {
               lastName: { type: 'string', description: 'Last name' },
               email: { type: 'string', description: 'Email address' },
               company: { type: 'string', description: 'Company name' },
-              title: { type: 'string', description: 'Job title' }
+              title: { type: 'string', description: 'Job title' },
+              tags: { 
+                type: 'array', 
+                items: { type: 'string' },
+                description: 'Tags to set for the prospect (replaces existing tags)' 
+              }
             },
             required: ['id']
           }
@@ -661,6 +666,218 @@ class OutreachMCPServer {
               title: { type: 'string', description: 'Job title to extract keywords from' }
             },
             required: ['title']
+          }
+        },
+        
+        // TAGS AND MASS TAGGING
+        {
+          name: 'list_tags',
+          description: 'List all unique tags from prospects',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              limit: { type: 'number', description: 'Number of prospects to scan for tags', default: 500 },
+              search: { type: 'string', description: 'Filter tags by partial match' }
+            }
+          }
+        },
+        {
+          name: 'get_prospect_tags',
+          description: 'Get tags for specific prospects',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              prospectIds: { 
+                type: 'array', 
+                items: { type: 'number' },
+                description: 'Array of prospect IDs' 
+              }
+            },
+            required: ['prospectIds']
+          }
+        },
+        {
+          name: 'tag_prospects',
+          description: 'Add tags to multiple prospects',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              prospectIds: { 
+                type: 'array', 
+                items: { type: 'number' },
+                description: 'Array of prospect IDs to tag' 
+              },
+              tags: { 
+                type: 'array', 
+                items: { type: 'string' },
+                description: 'Tags to add to prospects' 
+              },
+              preserveExisting: { 
+                type: 'boolean', 
+                description: 'Preserve existing tags (default: true)',
+                default: true 
+              }
+            },
+            required: ['prospectIds', 'tags']
+          }
+        },
+        {
+          name: 'untag_prospects',
+          description: 'Remove tags from multiple prospects',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              prospectIds: { 
+                type: 'array', 
+                items: { type: 'number' },
+                description: 'Array of prospect IDs to untag' 
+              },
+              tags: { 
+                type: 'array', 
+                items: { type: 'string' },
+                description: 'Tags to remove from prospects' 
+              }
+            },
+            required: ['prospectIds', 'tags']
+          }
+        },
+        {
+          name: 'replace_prospect_tags',
+          description: 'Replace all tags for multiple prospects',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              prospectIds: { 
+                type: 'array', 
+                items: { type: 'number' },
+                description: 'Array of prospect IDs' 
+              },
+              tags: { 
+                type: 'array', 
+                items: { type: 'string' },
+                description: 'New tags to set (replaces all existing)' 
+              }
+            },
+            required: ['prospectIds', 'tags']
+          }
+        },
+        {
+          name: 'bulk_tag_by_search',
+          description: 'Tag all prospects matching search criteria',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              searchCriteria: {
+                type: 'object',
+                properties: {
+                  email: { type: 'string', description: 'Filter by email' },
+                  company: { type: 'string', description: 'Filter by company' },
+                  title: { type: 'string', description: 'Filter by job title' },
+                  accountId: { type: 'number', description: 'Filter by account ID' },
+                  firstName: { type: 'string', description: 'Filter by first name' },
+                  lastName: { type: 'string', description: 'Filter by last name' }
+                }
+              },
+              tags: { 
+                type: 'array', 
+                items: { type: 'string' },
+                description: 'Tags to apply' 
+              },
+              maxProspects: { 
+                type: 'number', 
+                description: 'Maximum prospects to tag',
+                default: 100 
+              },
+              preserveExisting: { 
+                type: 'boolean', 
+                description: 'Preserve existing tags',
+                default: true 
+              },
+              dryRun: { 
+                type: 'boolean', 
+                description: 'Preview without applying tags',
+                default: false 
+              }
+            },
+            required: ['searchCriteria', 'tags']
+          }
+        },
+        {
+          name: 'bulk_tag_by_list',
+          description: 'Tag prospects from a provided list',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              prospects: {
+                type: 'array',
+                description: 'List of prospects to tag',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'number', description: 'Prospect ID (if known)' },
+                    email: { type: 'string', description: 'Prospect email (for lookup)' },
+                    firstName: { type: 'string', description: 'First name (for lookup)' },
+                    lastName: { type: 'string', description: 'Last name (for lookup)' },
+                    company: { type: 'string', description: 'Company (for lookup)' }
+                  }
+                }
+              },
+              tags: { 
+                type: 'array', 
+                items: { type: 'string' },
+                description: 'Tags to apply' 
+              },
+              preserveExisting: { 
+                type: 'boolean', 
+                description: 'Preserve existing tags',
+                default: true 
+              },
+              dryRun: { 
+                type: 'boolean', 
+                description: 'Preview without applying tags',
+                default: false 
+              }
+            },
+            required: ['prospects', 'tags']
+          }
+        },
+        {
+          name: 'bulk_untag_by_search',
+          description: 'Remove tags from all prospects matching search criteria',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              searchCriteria: {
+                type: 'object',
+                properties: {
+                  email: { type: 'string', description: 'Filter by email' },
+                  company: { type: 'string', description: 'Filter by company' },
+                  title: { type: 'string', description: 'Filter by job title' },
+                  accountId: { type: 'number', description: 'Filter by account ID' },
+                  tags: { 
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Filter by existing tags'
+                  }
+                }
+              },
+              tagsToRemove: { 
+                type: 'array', 
+                items: { type: 'string' },
+                description: 'Tags to remove' 
+              },
+              maxProspects: { 
+                type: 'number', 
+                description: 'Maximum prospects to process',
+                default: 100 
+              },
+              dryRun: { 
+                type: 'boolean', 
+                description: 'Preview without removing tags',
+                default: false 
+              }
+            },
+            required: ['searchCriteria', 'tagsToRemove']
           }
         },
         
@@ -1355,6 +1572,7 @@ class OutreachMCPServer {
           if (args.email) attributes.email = args.email;
           if (args.company) attributes.company = args.company;
           if (args.title) attributes.title = args.title;
+          if (args.tags) attributes.tags = args.tags;
           
           const response = await outreachClient.patch(`/prospects/${args.id}`, {
             data: { type: 'prospect', id: args.id.toString(), attributes }
@@ -1495,6 +1713,279 @@ class OutreachMCPServer {
             searchTerms: keywords.map(k => k.term),
             patterns: keywords.map(k => k.pattern)
           });
+        }
+        
+        // TAGS AND MASS TAGGING
+        case 'list_tags': {
+          // Note: Outreach API doesn't have a dedicated tags endpoint
+          // We need to extract unique tags from prospects
+          const response = await outreachClient.get('/prospects', { 
+            params: { 'page[size]': args.limit || 500 } 
+          });
+          
+          const allTags = new Set();
+          response.data.data.forEach(prospect => {
+            const tags = prospect.attributes.tags || [];
+            tags.forEach(tag => allTags.add(tag));
+          });
+          
+          let tagList = Array.from(allTags).sort();
+          
+          // Filter by search term if provided
+          if (args.search) {
+            const searchTerm = args.search.toLowerCase();
+            tagList = tagList.filter(tag => tag.toLowerCase().includes(searchTerm));
+          }
+          
+          return this.formatResponse('tags', {
+            tags: tagList,
+            count: tagList.length,
+            totalProspectsScanned: response.data.data.length
+          });
+        }
+        
+        case 'get_prospect_tags': {
+          const results = [];
+          
+          for (const prospectId of args.prospectIds) {
+            try {
+              const response = await outreachClient.get(`/prospects/${prospectId}`);
+              const prospect = response.data.data;
+              results.push({
+                prospectId,
+                name: `${prospect.attributes.firstName} ${prospect.attributes.lastName}`,
+                email: prospect.attributes.emails?.[0],
+                tags: prospect.attributes.tags || [],
+                status: 'success'
+              });
+            } catch (error) {
+              results.push({
+                prospectId,
+                status: 'error',
+                error: error.response?.data?.errors?.[0]?.detail || error.message
+              });
+            }
+          }
+          
+          return this.formatResponse('prospectTags', { results });
+        }
+        
+        case 'tag_prospects': {
+          const results = await this.performBulkTagging(
+            args.prospectIds,
+            args.tags,
+            args.preserveExisting !== false,
+            outreachClient
+          );
+          
+          const summary = {
+            total: results.length,
+            successful: results.filter(r => r.status === 'success').length,
+            failed: results.filter(r => r.status === 'error').length,
+            tagsApplied: args.tags
+          };
+          
+          return this.formatResponse('bulkTaggingResults', { summary, results });
+        }
+        
+        case 'untag_prospects': {
+          const results = await this.performBulkUntagging(
+            args.prospectIds,
+            args.tags,
+            outreachClient
+          );
+          
+          const summary = {
+            total: results.length,
+            successful: results.filter(r => r.status === 'success').length,
+            noChange: results.filter(r => r.status === 'no_change').length,
+            failed: results.filter(r => r.status === 'error').length,
+            tagsRemoved: args.tags
+          };
+          
+          return this.formatResponse('bulkUntaggingResults', { summary, results });
+        }
+        
+        case 'replace_prospect_tags': {
+          // Replace is just tagging without preserving existing
+          const results = await this.performBulkTagging(
+            args.prospectIds,
+            args.tags,
+            false, // Don't preserve existing tags
+            outreachClient
+          );
+          
+          const summary = {
+            total: results.length,
+            successful: results.filter(r => r.status === 'success').length,
+            failed: results.filter(r => r.status === 'error').length,
+            newTags: args.tags
+          };
+          
+          return this.formatResponse('bulkTagReplacementResults', { summary, results });
+        }
+        
+        case 'bulk_tag_by_search': {
+          try {
+            // Search for prospects matching criteria
+            const prospects = await this.searchProspectsForTagging(
+              args.searchCriteria,
+              args.maxProspects,
+              outreachClient
+            );
+            
+            if (args.dryRun) {
+              // Preview mode - show what would be tagged
+              return this.formatResponse('bulkTaggingPreview', {
+                matchedProspects: prospects.length,
+                prospects: prospects.slice(0, 10).map(p => ({
+                  id: p.id,
+                  name: `${p.attributes.firstName} ${p.attributes.lastName}`,
+                  email: p.attributes.emails?.[0],
+                  company: p.attributes.company,
+                  currentTags: p.attributes.tags || []
+                })),
+                tagsToApply: args.tags,
+                message: prospects.length > 10 ? `Showing first 10 of ${prospects.length} prospects` : null
+              });
+            }
+            
+            // Perform actual tagging
+            const prospectIds = prospects.map(p => parseInt(p.id));
+            const results = await this.performBulkTagging(
+              prospectIds,
+              args.tags,
+              args.preserveExisting !== false,
+              outreachClient
+            );
+            
+            return this.formatResponse('bulkTaggingResults', {
+              searchCriteria: args.searchCriteria,
+              summary: {
+                total: results.length,
+                successful: results.filter(r => r.status === 'success').length,
+                failed: results.filter(r => r.status === 'error').length,
+                tagsApplied: args.tags
+              },
+              results: results.slice(0, 20), // Limit detailed results for readability
+              message: results.length > 20 ? `Showing first 20 of ${results.length} results` : null
+            });
+          } catch (error) {
+            return this.formatResponse('error', {
+              message: 'Failed to perform bulk tagging by search',
+              error: error.message
+            });
+          }
+        }
+        
+        case 'bulk_tag_by_list': {
+          try {
+            // Resolve prospect list to IDs
+            const resolved = await this.resolveProspectList(args.prospects, outreachClient);
+            
+            if (resolved.length === 0) {
+              return this.formatResponse('error', {
+                message: 'No prospects could be resolved from the provided list'
+              });
+            }
+            
+            if (args.dryRun) {
+              // Preview mode
+              return this.formatResponse('bulkTaggingPreview', {
+                resolvedProspects: resolved.length,
+                notFound: args.prospects.length - resolved.length,
+                prospects: resolved.slice(0, 10).map(r => ({
+                  id: r.id,
+                  source: r.source,
+                  name: r.prospect ? `${r.prospect.attributes.firstName} ${r.prospect.attributes.lastName}` : 'N/A',
+                  email: r.prospect?.attributes.emails?.[0],
+                  currentTags: r.prospect?.attributes.tags || []
+                })),
+                tagsToApply: args.tags,
+                message: resolved.length > 10 ? `Showing first 10 of ${resolved.length} resolved prospects` : null
+              });
+            }
+            
+            // Perform tagging
+            const prospectIds = resolved.map(r => r.id);
+            const results = await this.performBulkTagging(
+              prospectIds,
+              args.tags,
+              args.preserveExisting !== false,
+              outreachClient
+            );
+            
+            return this.formatResponse('bulkTaggingResults', {
+              summary: {
+                providedCount: args.prospects.length,
+                resolvedCount: resolved.length,
+                successful: results.filter(r => r.status === 'success').length,
+                failed: results.filter(r => r.status === 'error').length,
+                tagsApplied: args.tags
+              },
+              results: results.slice(0, 20),
+              message: results.length > 20 ? `Showing first 20 of ${results.length} results` : null
+            });
+          } catch (error) {
+            return this.formatResponse('error', {
+              message: 'Failed to perform bulk tagging by list',
+              error: error.message
+            });
+          }
+        }
+        
+        case 'bulk_untag_by_search': {
+          try {
+            // Search for prospects matching criteria
+            const prospects = await this.searchProspectsForTagging(
+              args.searchCriteria,
+              args.maxProspects,
+              outreachClient
+            );
+            
+            if (args.dryRun) {
+              // Preview mode
+              return this.formatResponse('bulkUntaggingPreview', {
+                matchedProspects: prospects.length,
+                prospects: prospects.slice(0, 10).map(p => ({
+                  id: p.id,
+                  name: `${p.attributes.firstName} ${p.attributes.lastName}`,
+                  email: p.attributes.emails?.[0],
+                  company: p.attributes.company,
+                  currentTags: p.attributes.tags || [],
+                  tagsToRemove: args.tagsToRemove.filter(t => (p.attributes.tags || []).includes(t))
+                })),
+                tagsToRemove: args.tagsToRemove,
+                message: prospects.length > 10 ? `Showing first 10 of ${prospects.length} prospects` : null
+              });
+            }
+            
+            // Perform untagging
+            const prospectIds = prospects.map(p => parseInt(p.id));
+            const results = await this.performBulkUntagging(
+              prospectIds,
+              args.tagsToRemove,
+              outreachClient
+            );
+            
+            return this.formatResponse('bulkUntaggingResults', {
+              searchCriteria: args.searchCriteria,
+              summary: {
+                total: results.length,
+                successful: results.filter(r => r.status === 'success').length,
+                noChange: results.filter(r => r.status === 'no_change').length,
+                failed: results.filter(r => r.status === 'error').length,
+                tagsRemoved: args.tagsToRemove
+              },
+              results: results.slice(0, 20),
+              message: results.length > 20 ? `Showing first 20 of ${results.length} results` : null
+            });
+          } catch (error) {
+            return this.formatResponse('error', {
+              message: 'Failed to perform bulk untagging by search',
+              error: error.message
+            });
+          }
         }
         
         // SEQUENCES
@@ -2783,6 +3274,212 @@ class OutreachMCPServer {
     }
     
     return foundKeywords;
+  }
+  
+  // Helper functions for mass tagging operations
+  async performBulkTagging(prospectIds, tags, preserveExisting, outreachClient) {
+    const results = [];
+    const batchSize = 10; // Process in batches to avoid rate limits
+    
+    for (let i = 0; i < prospectIds.length; i += batchSize) {
+      const batch = prospectIds.slice(i, i + batchSize);
+      const batchPromises = batch.map(async (prospectId) => {
+        try {
+          // Get current prospect if preserving tags
+          let currentTags = [];
+          if (preserveExisting) {
+            const prospect = await outreachClient.get(`/prospects/${prospectId}`);
+            currentTags = prospect.data.data.attributes.tags || [];
+          }
+          
+          // Merge tags - ensure unique tags
+          const newTags = preserveExisting 
+            ? [...new Set([...currentTags, ...tags])]
+            : tags;
+          
+          // Update prospect with new tags
+          const response = await outreachClient.patch(`/prospects/${prospectId}`, {
+            data: {
+              type: 'prospect',
+              id: prospectId.toString(),
+              attributes: { tags: newTags }
+            }
+          });
+          
+          return {
+            prospectId,
+            status: 'success',
+            tags: newTags,
+            previousTags: currentTags,
+            addedTags: tags.filter(t => !currentTags.includes(t))
+          };
+        } catch (error) {
+          return {
+            prospectId,
+            status: 'error',
+            error: error.response?.data?.errors?.[0]?.detail || error.message
+          };
+        }
+      });
+      
+      const batchResults = await Promise.all(batchPromises);
+      results.push(...batchResults);
+      
+      // Rate limit protection - wait between batches
+      if (i + batchSize < prospectIds.length) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    }
+    
+    return results;
+  }
+  
+  async performBulkUntagging(prospectIds, tagsToRemove, outreachClient) {
+    const results = [];
+    const batchSize = 10;
+    
+    for (let i = 0; i < prospectIds.length; i += batchSize) {
+      const batch = prospectIds.slice(i, i + batchSize);
+      const batchPromises = batch.map(async (prospectId) => {
+        try {
+          // Get current prospect tags
+          const prospect = await outreachClient.get(`/prospects/${prospectId}`);
+          const currentTags = prospect.data.data.attributes.tags || [];
+          
+          // Remove specified tags
+          const newTags = currentTags.filter(tag => !tagsToRemove.includes(tag));
+          
+          // Only update if tags changed
+          if (newTags.length !== currentTags.length) {
+            const response = await outreachClient.patch(`/prospects/${prospectId}`, {
+              data: {
+                type: 'prospect',
+                id: prospectId.toString(),
+                attributes: { tags: newTags }
+              }
+            });
+            
+            return {
+              prospectId,
+              status: 'success',
+              tags: newTags,
+              previousTags: currentTags,
+              removedTags: tagsToRemove.filter(t => currentTags.includes(t))
+            };
+          } else {
+            return {
+              prospectId,
+              status: 'no_change',
+              tags: currentTags,
+              message: 'No matching tags to remove'
+            };
+          }
+        } catch (error) {
+          return {
+            prospectId,
+            status: 'error',
+            error: error.response?.data?.errors?.[0]?.detail || error.message
+          };
+        }
+      });
+      
+      const batchResults = await Promise.all(batchPromises);
+      results.push(...batchResults);
+      
+      // Rate limit protection
+      if (i + batchSize < prospectIds.length) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    }
+    
+    return results;
+  }
+  
+  async searchProspectsForTagging(searchCriteria, maxProspects, outreachClient) {
+    const searchParams = { 'page[size]': maxProspects || 100 };
+    
+    // Build search parameters
+    if (searchCriteria.email) {
+      searchParams['filter[emails]'] = searchCriteria.email;
+    }
+    if (searchCriteria.company) {
+      searchParams['filter[company]'] = searchCriteria.company;
+    }
+    if (searchCriteria.title) {
+      searchParams['filter[title]'] = searchCriteria.title;
+    }
+    if (searchCriteria.accountId) {
+      searchParams['filter[account][id]'] = searchCriteria.accountId;
+    }
+    if (searchCriteria.firstName) {
+      searchParams['filter[firstName]'] = searchCriteria.firstName;
+    }
+    if (searchCriteria.lastName) {
+      searchParams['filter[lastName]'] = searchCriteria.lastName;
+    }
+    if (searchCriteria.tags && searchCriteria.tags.length > 0) {
+      // Note: Outreach API may require specific format for tag filtering
+      searchParams['filter[tags]'] = searchCriteria.tags.join(',');
+    }
+    
+    try {
+      const response = await outreachClient.get('/prospects', { params: searchParams });
+      return response.data.data;
+    } catch (error) {
+      throw new Error(`Failed to search prospects: ${error.response?.data?.errors?.[0]?.detail || error.message}`);
+    }
+  }
+  
+  async resolveProspectList(prospects, outreachClient) {
+    const resolved = [];
+    
+    for (const prospect of prospects) {
+      try {
+        // If ID is provided, use it directly
+        if (prospect.id) {
+          resolved.push({ id: prospect.id, source: 'provided_id' });
+          continue;
+        }
+        
+        // Otherwise, search for the prospect
+        const searchParams = { 'page[size]': 5 };
+        
+        if (prospect.email) {
+          searchParams['filter[emails]'] = prospect.email;
+        } else if (prospect.firstName && prospect.lastName) {
+          searchParams['filter[firstName]'] = prospect.firstName;
+          searchParams['filter[lastName]'] = prospect.lastName;
+          if (prospect.company) {
+            searchParams['filter[company]'] = prospect.company;
+          }
+        } else {
+          continue; // Skip if insufficient data
+        }
+        
+        const response = await outreachClient.get('/prospects', { params: searchParams });
+        const matches = response.data.data;
+        
+        if (matches.length === 1) {
+          resolved.push({ 
+            id: parseInt(matches[0].id), 
+            source: 'lookup',
+            prospect: matches[0]
+          });
+        } else if (matches.length > 1) {
+          // Take the first match but note the ambiguity
+          resolved.push({ 
+            id: parseInt(matches[0].id), 
+            source: 'lookup_multiple',
+            prospect: matches[0],
+            alternativeCount: matches.length - 1
+          });
+        }
+      } catch (error) {
+        console.warn(`Failed to resolve prospect:`, prospect, error.message);
+      }
+    }
+    
+    return resolved;
   }
   
   async scoreByTitleSimilarity(prospects, targetTitle) {
