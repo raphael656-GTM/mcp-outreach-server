@@ -11,6 +11,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import express from 'express';
 import dotenv from 'dotenv';
 import axios from 'axios';
+import { FuzzyMatcher } from './fuzzy-matcher.js';
 
 dotenv.config();
 
@@ -25,6 +26,7 @@ class OutreachMCPServer {
       },
     });
 
+    this.fuzzyMatcher = new FuzzyMatcher();
     this.setupToolHandlers();
     this.setupErrorHandling();
   }
@@ -575,12 +577,13 @@ class OutreachMCPServer {
         },
         {
           name: 'find_prospects_by_name',
-          description: 'Find prospects by partial name match (fuzzy search)',
+          description: 'Find prospects using advanced fuzzy name matching with nickname support and phonetic matching',
           inputSchema: {
             type: 'object',
             properties: {
-              nameQuery: { type: 'string', description: 'Name to search for (partial matches supported)' },
-              limit: { type: 'number', description: 'Number of prospects to return', default: 25 }
+              nameQuery: { type: 'string', description: 'Name to search for (supports nicknames, typos, and phonetic matches)' },
+              limit: { type: 'number', description: 'Number of prospects to return', default: 25 },
+              threshold: { type: 'number', description: 'Minimum match confidence (0.0-1.0)', default: 0.5, minimum: 0, maximum: 1 }
             },
             required: ['nameQuery']
           }
@@ -650,6 +653,40 @@ class OutreachMCPServer {
               includeAlternatives: { type: 'boolean', description: 'Include alternative matches', default: true }
             },
             required: ['firstName', 'lastName']
+          }
+        },
+        {
+          name: 'fuzzy_search_prospects',
+          description: 'Advanced fuzzy search with nickname matching, phonetic matching, and typo tolerance',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { 
+                type: 'string', 
+                description: 'Search query (can be full name, partial name, nickname, or phonetically similar name)' 
+              },
+              filters: {
+                type: 'object',
+                description: 'Additional filters to narrow search',
+                properties: {
+                  company: { type: 'string', description: 'Company name filter' },
+                  title: { type: 'string', description: 'Job title filter' },
+                  email: { type: 'string', description: 'Email domain filter' }
+                }
+              },
+              matchingOptions: {
+                type: 'object',
+                description: 'Configure matching behavior',
+                properties: {
+                  includeNicknames: { type: 'boolean', description: 'Match common nicknames (Bob/Robert, etc.)', default: true },
+                  includePhonetic: { type: 'boolean', description: 'Match phonetically similar names', default: true },
+                  includeInitials: { type: 'boolean', description: 'Match initials (J. Smith = John Smith)', default: true },
+                  threshold: { type: 'number', description: 'Minimum confidence score (0.0-1.0)', default: 0.6 },
+                  maxResults: { type: 'number', description: 'Maximum results to return', default: 25 }
+                }
+              }
+            },
+            required: ['query']
           }
         },
         {
@@ -1396,23 +1433,53 @@ class OutreachMCPServer {
           return this.formatResponse('prospects', response.data.data);
         }
         case 'find_prospects_by_name': {
-          // Get all prospects and filter by name match client-side for fuzzy search
+          // Get more prospects for fuzzy filtering
           const response = await outreachClient.get('/prospects', { 
-            params: { 'page[size]': Math.min(args.limit * 3, 100) }  // Get more results to filter
+            params: { 'page[size]': Math.min(args.limit * 5, 200) }  // Get more results for better fuzzy matching
           });
           
-          const nameQuery = args.nameQuery.toLowerCase();
-          const matchingProspects = response.data.data.filter(prospect => {
-            const firstName = prospect.attributes.firstName?.toLowerCase() || '';
-            const lastName = prospect.attributes.lastName?.toLowerCase() || '';
+          const nameQuery = args.nameQuery;
+          const threshold = args.threshold || 0.5; // Configurable match threshold
+          
+          // Score each prospect using fuzzy matching
+          const scoredProspects = response.data.data.map(prospect => {
+            const firstName = prospect.attributes.firstName || '';
+            const lastName = prospect.attributes.lastName || '';
             const fullName = `${firstName} ${lastName}`.trim();
             
-            return firstName.includes(nameQuery) || 
-                   lastName.includes(nameQuery) || 
-                   fullName.includes(nameQuery);
-          }).slice(0, args.limit || 25);
+            // Try different matching strategies
+            const fullNameMatch = this.fuzzyMatcher.matchFullNames(nameQuery, fullName);
+            const firstNameMatch = this.fuzzyMatcher.calculateEnhancedSimilarity(nameQuery, firstName);
+            const lastNameMatch = this.fuzzyMatcher.calculateEnhancedSimilarity(nameQuery, lastName);
+            
+            // Take the best match score
+            const bestScore = Math.max(
+              fullNameMatch.confidence,
+              firstNameMatch,
+              lastNameMatch
+            );
+            
+            return {
+              prospect,
+              score: bestScore,
+              matchType: fullNameMatch.confidence === bestScore ? 'full' : 
+                         firstNameMatch === bestScore ? 'first' : 'last',
+              details: fullNameMatch.confidence === bestScore ? fullNameMatch.details : null
+            };
+          })
+          .filter(item => item.score >= threshold) // Filter by threshold
+          .sort((a, b) => b.score - a.score) // Sort by score descending
+          .slice(0, args.limit || 25); // Limit results
           
-          return this.formatResponse('prospects', matchingProspects);
+          // Add match score to response
+          const enhancedProspects = scoredProspects.map(item => ({
+            ...item.prospect,
+            matchScore: item.score,
+            matchType: item.matchType,
+            matchDetails: item.details
+          }));
+          
+          return this.formatResponse('prospects', enhancedProspects);
         }
         case 'bulk_search_prospects': {
           const { prospects, concurrency = 10, fastMode = false, progressCallback } = args;
@@ -1486,6 +1553,137 @@ class OutreachMCPServer {
         case 'search_prospects_with_fallback': {
           const result = await this.searchProspectWithFallback(args, outreachClient);
           return this.formatResponse('prospectSearch', result);
+        }
+        case 'fuzzy_search_prospects': {
+          const { query, filters = {}, matchingOptions = {} } = args;
+          const {
+            includeNicknames = true,
+            includePhonetic = true,
+            includeInitials = true,
+            threshold = 0.6,
+            maxResults = 25
+          } = matchingOptions;
+          
+          // First, get a larger set of prospects to search through
+          const params = { 'page[size]': 200 };
+          
+          // Apply basic filters if provided
+          if (filters.company) params['filter[company]'] = filters.company;
+          if (filters.title) params['filter[title]'] = filters.title;
+          
+          const response = await outreachClient.get('/prospects', { params });
+          const allProspects = response.data.data;
+          
+          // Score each prospect using various fuzzy matching techniques
+          const scoredResults = [];
+          
+          for (const prospect of allProspects) {
+            const firstName = prospect.attributes.firstName || '';
+            const lastName = prospect.attributes.lastName || '';
+            const fullName = `${firstName} ${lastName}`.trim();
+            const email = prospect.attributes.emails?.[0] || '';
+            
+            let bestScore = 0;
+            let matchReason = '';
+            let matchDetails = {};
+            
+            // 1. Try full name match
+            const fullNameMatch = this.fuzzyMatcher.matchFullNames(query, fullName);
+            if (fullNameMatch.confidence > bestScore) {
+              bestScore = fullNameMatch.confidence;
+              matchReason = 'full_name_match';
+              matchDetails = fullNameMatch.details;
+            }
+            
+            // 2. Check nickname variations if enabled
+            if (includeNicknames) {
+              // Check if query might be a nickname
+              const queryParts = query.split(' ');
+              if (queryParts[0]) {
+                if (this.fuzzyMatcher.areNicknames(queryParts[0], firstName)) {
+                  const nicknameScore = 0.95; // High score for nickname match
+                  if (nicknameScore > bestScore) {
+                    bestScore = nicknameScore;
+                    matchReason = 'nickname_match';
+                    matchDetails = { nickname: true, original: firstName, query: queryParts[0] };
+                  }
+                }
+              }
+            }
+            
+            // 3. Check phonetic similarity if enabled
+            if (includePhonetic) {
+              const phoneticScore = this.fuzzyMatcher.phoneticSimilarity(query, fullName);
+              if (phoneticScore > bestScore) {
+                bestScore = phoneticScore;
+                matchReason = 'phonetic_match';
+                matchDetails = { phonetic: true };
+              }
+            }
+            
+            // 4. Check initials matching if enabled
+            if (includeInitials) {
+              const initialsScore = this.fuzzyMatcher.matchWithInitials(query, fullName);
+              if (initialsScore > bestScore) {
+                bestScore = initialsScore;
+                matchReason = 'initials_match';
+                matchDetails = { initials: true };
+              }
+            }
+            
+            // 5. Try individual name parts
+            const firstNameScore = this.fuzzyMatcher.calculateEnhancedSimilarity(query, firstName);
+            if (firstNameScore > bestScore) {
+              bestScore = firstNameScore;
+              matchReason = 'first_name_match';
+              matchDetails = { partialMatch: 'firstName' };
+            }
+            
+            const lastNameScore = this.fuzzyMatcher.calculateEnhancedSimilarity(query, lastName);
+            if (lastNameScore > bestScore) {
+              bestScore = lastNameScore;
+              matchReason = 'last_name_match';
+              matchDetails = { partialMatch: 'lastName' };
+            }
+            
+            // 6. Apply email filter if specified
+            if (filters.email && email) {
+              const emailDomain = email.split('@')[1];
+              if (emailDomain && !emailDomain.includes(filters.email)) {
+                bestScore *= 0.5; // Penalize non-matching email domains
+              }
+            }
+            
+            // Add to results if score meets threshold
+            if (bestScore >= threshold) {
+              scoredResults.push({
+                prospect,
+                confidence: bestScore,
+                matchReason,
+                matchDetails
+              });
+            }
+          }
+          
+          // Sort by confidence and limit results
+          scoredResults.sort((a, b) => b.confidence - a.confidence);
+          const topResults = scoredResults.slice(0, maxResults);
+          
+          // Format enhanced response
+          const enhancedProspects = topResults.map(result => ({
+            ...result.prospect,
+            fuzzyMatchScore: result.confidence,
+            fuzzyMatchReason: result.matchReason,
+            fuzzyMatchDetails: result.matchDetails
+          }));
+          
+          return this.formatResponse('fuzzySearchResults', {
+            query,
+            totalMatches: scoredResults.length,
+            returnedMatches: topResults.length,
+            threshold,
+            prospects: enhancedProspects
+          });
         }
         case 'extract_title_keywords': {
           const keywords = this.extractTitleKeywords(args.title);
@@ -2799,42 +2997,50 @@ class OutreachMCPServer {
   }
   
   async rankByNameSimilarity(prospects, targetProspect) {
-    const targetName = `${targetProspect.firstName} ${targetProspect.lastName}`.toLowerCase();
+    const targetName = `${targetProspect.firstName} ${targetProspect.lastName}`;
     
     return prospects.map(prospect => {
-      const prospectName = `${prospect.attributes.firstName || ''} ${prospect.attributes.lastName || ''}`.toLowerCase();
-      const nameScore = this.calculateStringSimilarity(targetName, prospectName);
+      const prospectName = `${prospect.attributes.firstName || ''} ${prospect.attributes.lastName || ''}`;
       
-      let confidence = nameScore * 0.7; // Base on name similarity
+      // Use fuzzy matcher for comprehensive name matching
+      const nameMatch = this.fuzzyMatcher.matchFullNames(targetName, prospectName);
+      let confidence = nameMatch.confidence * 0.7; // Base on name similarity
       
       // Boost confidence if title matches
       if (targetProspect.title && prospect.attributes.title) {
         const titleScore = this.calculateStringSimilarity(
-          targetProspect.title.toLowerCase(),
-          prospect.attributes.title.toLowerCase()
+          targetProspect.title,
+          prospect.attributes.title
         );
         confidence += titleScore * 0.3;
       }
       
       return {
         prospect,
-        confidence: Math.min(confidence, 0.85) // Cap for keyword matches
+        confidence: Math.min(confidence, 0.95), // Slightly higher cap for better matches
+        matchDetails: nameMatch.details
       };
     }).sort((a, b) => b.confidence - a.confidence);
   }
   
   async rankByCombinedSimilarity(prospects, targetProspect) {
-    const targetName = `${targetProspect.firstName} ${targetProspect.lastName}`.toLowerCase();
-    const targetCompany = (targetProspect.company || targetProspect.accountName || '').toLowerCase();
-    const targetTitle = (targetProspect.title || '').toLowerCase();
+    const targetName = `${targetProspect.firstName} ${targetProspect.lastName}`;
+    const targetCompany = targetProspect.company || targetProspect.accountName || '';
+    const targetTitle = targetProspect.title || '';
     
     return prospects.map(prospect => {
-      const prospectName = `${prospect.attributes.firstName || ''} ${prospect.attributes.lastName || ''}`.toLowerCase();
-      const prospectCompany = (prospect.attributes.company || '').toLowerCase();
-      const prospectTitle = (prospect.attributes.title || '').toLowerCase();
+      const prospectName = `${prospect.attributes.firstName || ''} ${prospect.attributes.lastName || ''}`;
+      const prospectCompany = prospect.attributes.company || '';
+      const prospectTitle = prospect.attributes.title || '';
       
-      const nameScore = this.calculateStringSimilarity(targetName, prospectName);
-      const companyScore = this.calculateStringSimilarity(targetCompany, prospectCompany);
+      // Use fuzzy matching for names
+      const nameMatch = this.fuzzyMatcher.matchFullNames(targetName, prospectName);
+      const nameScore = nameMatch.confidence;
+      
+      // Use fuzzy matching for companies
+      const companyScore = this.fuzzyMatcher.matchCompanyNames(targetCompany, prospectCompany);
+      
+      // Use enhanced similarity for titles
       const titleScore = this.calculateStringSimilarity(targetTitle, prospectTitle);
       
       // Weighted average: name 40%, company 30%, title 30%
@@ -2850,14 +3056,8 @@ class OutreachMCPServer {
   calculateStringSimilarity(str1, str2) {
     if (!str1 || !str2) return 0;
     
-    // Simple similarity using Jaccard index on words
-    const words1 = new Set(str1.split(/\s+/));
-    const words2 = new Set(str2.split(/\s+/));
-    
-    const intersection = new Set([...words1].filter(word => words2.has(word)));
-    const union = new Set([...words1, ...words2]);
-    
-    return intersection.size / union.size;
+    // Use enhanced fuzzy matching instead of simple Jaccard index
+    return this.fuzzyMatcher.calculateEnhancedSimilarity(str1, str2);
   }
   
   formatMultipleCandidates(prospect, scoredProspects, strategy) {
