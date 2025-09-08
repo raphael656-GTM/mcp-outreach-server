@@ -14,7 +14,7 @@ const projectRoot = path.resolve(__dirname, '..');
 
 // Configuration
 const config = {
-  outputFile: path.join(projectRoot, '.bmad', 'flattened-codebase.txt'),
+  outputFile: path.join(projectRoot, 'flattened-outreach-mcp.txt'),
   includePatterns: [
     /\.(js|ts|jsx|tsx|json|md|yml|yaml)$/,
     /^package\.json$/,

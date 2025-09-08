@@ -11,6 +11,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import express from 'express';
 import dotenv from 'dotenv';
 import axios from 'axios';
+import searchPreprocessor from './utils/searchPreprocessor.js';
 
 dotenv.config();
 
@@ -1426,10 +1427,13 @@ class OutreachMCPServer {
             throw new Error('Maximum 500 prospects allowed per bulk search');
           }
           
+          // Preprocess all prospects to remove title suffixes
+          const cleanedProspects = searchPreprocessor.preprocessBulkSearch(prospects);
+          
           // Dynamic concurrency based on list size
           const optimalConcurrency = Math.min(
             concurrency,
-            prospects.length >= 100 ? 15 : prospects.length >= 50 ? 12 : 10
+            cleanedProspects.length >= 100 ? 15 : cleanedProspects.length >= 50 ? 12 : 10
           );
           
           const startTime = Date.now();
@@ -1437,8 +1441,8 @@ class OutreachMCPServer {
           let processedCount = 0;
           
           // Process prospects in optimized batches
-          for (let i = 0; i < prospects.length; i += optimalConcurrency) {
-            const batch = prospects.slice(i, i + optimalConcurrency);
+          for (let i = 0; i < cleanedProspects.length; i += optimalConcurrency) {
+            const batch = cleanedProspects.slice(i, i + optimalConcurrency);
             const batchPromises = batch.map(prospect => 
               fastMode 
                 ? this.fastProspectSearch(prospect, outreachClient)
@@ -2169,9 +2173,12 @@ class OutreachMCPServer {
   }
 
   async searchByNameOnly(prospect, outreachClient) {
+    // Preprocess the prospect to remove title suffixes
+    const cleanedProspect = searchPreprocessor.preprocessSingleProspect(prospect);
+    
     const params = {
-      'filter[firstName]': prospect.firstName,
-      'filter[lastName]': prospect.lastName,
+      'filter[firstName]': cleanedProspect.firstName,
+      'filter[lastName]': cleanedProspect.lastName,
       'page[size]': 10
     };
     
