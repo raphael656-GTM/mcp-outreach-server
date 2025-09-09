@@ -11,6 +11,8 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import express from 'express';
 import dotenv from 'dotenv';
 import axios from 'axios';
+import NameParser from './name-parser.js';
+import NameMatcher from './name-matcher.js';
 
 dotenv.config();
 
@@ -24,6 +26,10 @@ class OutreachMCPServer {
         tools: {},
       },
     });
+
+    // Initialize name parsing and matching modules
+    this.nameParser = new NameParser();
+    this.nameMatcher = new NameMatcher();
 
     this.setupToolHandlers();
     this.setupErrorHandling();
@@ -1371,15 +1377,26 @@ class OutreachMCPServer {
           if (args.firstName) params_obj['filter[firstName]'] = args.firstName;
           if (args.lastName) params_obj['filter[lastName]'] = args.lastName;
           
-          // Full name search - search both first and last name fields
+          // Enhanced full name parsing with intelligent name component detection
           if (args.name) {
-            const nameParts = args.name.trim().split(/\s+/);
-            if (nameParts.length >= 2) {
-              params_obj['filter[firstName]'] = nameParts[0];
-              params_obj['filter[lastName]'] = nameParts.slice(1).join(' ');
+            const parsedName = this.nameParser.parseName(args.name);
+            
+            if (parsedName.firstName && parsedName.lastName) {
+              // Use parsed components
+              params_obj['filter[firstName]'] = parsedName.firstName;
+              params_obj['filter[lastName]'] = parsedName.lastName;
+            } else if (parsedName.firstName) {
+              // Single name - could be first or last, try as first name
+              params_obj['filter[firstName]'] = parsedName.firstName;
             } else {
-              // Single name - search both first and last name fields
-              params_obj['filter[firstName]'] = args.name;
+              // Fallback to original simple parsing
+              const nameParts = args.name.trim().split(/\s+/);
+              if (nameParts.length >= 2) {
+                params_obj['filter[firstName]'] = nameParts[0];
+                params_obj['filter[lastName]'] = nameParts.slice(1).join(' ');
+              } else {
+                params_obj['filter[firstName]'] = args.name;
+              }
             }
           }
           
@@ -2169,6 +2186,7 @@ class OutreachMCPServer {
   }
 
   async searchByNameOnly(prospect, outreachClient) {
+    // Try exact name match first
     const params = {
       'filter[firstName]': prospect.firstName,
       'filter[lastName]': prospect.lastName,
@@ -2176,7 +2194,33 @@ class OutreachMCPServer {
     };
     
     const response = await outreachClient.get('/prospects', { params });
-    const matches = response.data.data;
+    let matches = response.data.data;
+    
+    // If no exact matches, try with name variations
+    if (matches.length === 0) {
+      const parsedName = this.nameParser.parseName(`${prospect.firstName} ${prospect.lastName}`);
+      const variations = this.nameParser.generateVariations(parsedName);
+      
+      for (const variation of variations) {
+        if (variation.type === 'original') continue; // Skip original, we already tried it
+        
+        const varParams = {
+          'filter[firstName]': variation.firstName,
+          'filter[lastName]': variation.lastName,
+          'page[size]': 10
+        };
+        
+        try {
+          const varResponse = await outreachClient.get('/prospects', { params: varParams });
+          if (varResponse.data.data.length > 0) {
+            matches = varResponse.data.data;
+            break; // Found matches with variation
+          }
+        } catch (error) {
+          // Continue with next variation
+        }
+      }
+    }
     
     if (matches.length === 1) {
       return {
@@ -2190,6 +2234,43 @@ class OutreachMCPServer {
         titleKeywordsUsed: []
       };
     } else if (matches.length > 1) {
+      // Enhanced matching with fuzzy name comparison
+      const rankedMatches = matches.map(match => {
+        const matchName = {
+          firstName: match.attributes.firstName,
+          lastName: match.attributes.lastName
+        };
+        const prospectName = {
+          firstName: prospect.firstName,
+          lastName: prospect.lastName
+        };
+        
+        const nameMatchResult = this.nameMatcher.matchFullNames(prospectName, matchName, {
+          threshold: 0.7,
+          usePhonetic: true,
+          useFuzzy: true
+        });
+        
+        return {
+          match,
+          confidence: nameMatchResult.overall.confidence
+        };
+      }).sort((a, b) => b.confidence - a.confidence);
+      
+      // If we have a high-confidence match
+      if (rankedMatches[0].confidence > 0.9) {
+        return {
+          inputData: prospect,
+          status: 'found',
+          confidence: rankedMatches[0].confidence,
+          matchedProspect: rankedMatches[0].match,
+          candidates: rankedMatches.slice(1, 4).map(r => r.match),
+          searchStrategy: 'fuzzy_name_match',
+          attempts: 1,
+          titleKeywordsUsed: []
+        };
+      }
+      
       // If we have multiple matches and company info, try to find exact company match
       if (prospect.company) {
         const companyMatches = matches.filter(match => {
@@ -2214,9 +2295,9 @@ class OutreachMCPServer {
       return {
         inputData: prospect,
         status: 'multiple_candidates',
-        confidence: 0.7,
+        confidence: rankedMatches[0]?.confidence || 0.7,
         matchedProspect: null,
-        candidates: matches.slice(0, 5),
+        candidates: rankedMatches.slice(0, 5).map(r => r.match),
         searchStrategy: 'name_only_multiple',
         attempts: 1,
         titleKeywordsUsed: []
@@ -2850,14 +2931,22 @@ class OutreachMCPServer {
   calculateStringSimilarity(str1, str2) {
     if (!str1 || !str2) return 0;
     
-    // Simple similarity using Jaccard index on words
-    const words1 = new Set(str1.split(/\s+/));
-    const words2 = new Set(str2.split(/\s+/));
+    // Use enhanced fuzzy matching algorithms
+    const result = this.nameMatcher.matchNames(str1, str2, {
+      threshold: 0.6,
+      usePhonetic: true,
+      useFuzzy: true,
+      weights: {
+        exact: 1.0,
+        jaroWinkler: 0.9,
+        levenshtein: 0.85,
+        dice: 0.8,
+        ngram: 0.75,
+        phonetic: 0.65
+      }
+    });
     
-    const intersection = new Set([...words1].filter(word => words2.has(word)));
-    const union = new Set([...words1, ...words2]);
-    
-    return intersection.size / union.size;
+    return result.confidence;
   }
   
   formatMultipleCandidates(prospect, scoredProspects, strategy) {
