@@ -1,0 +1,22 @@
+{
+  "suffixes": [
+    "MD", "M.D", "PhD", "Ph.D", "MBA", "M.B.A",
+    "CPA", "C.P.A", "JD", "J.D", "PE", "P.E",
+    "RN", "R.N", "DDS", "D.D.S", "DVM", "D.V.M",
+    "DO", "D.O", "PharmD", "Pharm.D", "DPT", "D.P.T",
+    "OD", "O.D", "DC", "D.C", "PsyD", "Psy.D",
+    "LCSW", "LMFT", "LPC", "NP", "PA", "PA-C",
+    "Esq", "Jr", "Sr", "II", "III", "IV", "V",
+    "MSN", "BSN", "MPH", "MPA", "MSW", "MEd",
+    "ChFC", "CFP", "CLU", "CFA", "FRM", "PMP",
+    "FACHE", "FACEP", "FACS", "FACP", "FAPA",
+    "DrPH", "EdD", "Ed.D", "DNP", "DPM", "DSW",
+    "ThD", "DMin", "STD", "JSD", "SJD", "LLM", "LLD",
+    "CISSP", "CCNA", "MCSE", "PgMP", "CAPM",
+    "CMA", "CGA", "CIA", "CISA", "CISM"
+  ],
+  "enabled": true,
+  "caseSensitive": false,
+  "logRemovals": false,
+  "preserveOriginal": true
+}
