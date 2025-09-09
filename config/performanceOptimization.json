@@ -1,0 +1,72 @@
+{
+  "cache": {
+    "enabled": true,
+    "maxSize": 1000,
+    "ttl": 300000,
+    "useStaleOnError": true,
+    "warmupOnStart": true,
+    "autoCleanup": true,
+    "cleanupInterval": 60000
+  },
+  "parallel": {
+    "enabled": true,
+    "maxConcurrent": 15,
+    "batchSize": 10,
+    "timeout": 30000,
+    "retryLimit": 3,
+    "retryDelay": 100,
+    "adaptiveConcurrency": true,
+    "rateLimit": null,
+    "rateLimitWindow": 1000
+  },
+  "monitoring": {
+    "enabled": true,
+    "retentionPeriod": 3600000,
+    "aggregationInterval": 60000,
+    "fastThreshold": 100,
+    "slowThreshold": 1000,
+    "verySlowThreshold": 5000,
+    "realtimeWindowSize": 100,
+    "autoCleanup": true
+  },
+  "warming": {
+    "enabled": true,
+    "warmOnStartup": true,
+    "warmingInterval": 300000,
+    "maxConcurrent": 3,
+    "priorities": ["high", "medium"],
+    "customQueries": [
+      {
+        "name": "top_sequences",
+        "operation": "list_sequences",
+        "args": { "limit": 50 },
+        "ttl": 600000
+      },
+      {
+        "name": "active_personas",
+        "operation": "list_personas",
+        "args": { "limit": 25 },
+        "ttl": 900000
+      }
+    ]
+  },
+  "features": {
+    "enableCache": true,
+    "enableParallelProcessing": true,
+    "enableMonitoring": true,
+    "enableWarming": true,
+    "enableAdaptiveTTL": false,
+    "enableRateLimiting": false
+  },
+  "performance": {
+    "targetCacheHitRate": 0.8,
+    "targetResponseTime": 100,
+    "maxMemoryUsageMB": 100,
+    "alertThresholds": {
+      "cacheHitRate": 0.5,
+      "errorRate": 0.1,
+      "responseTime": 2000,
+      "memoryUsage": 150
+    }
+  }
+}

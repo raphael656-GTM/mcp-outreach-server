@@ -11,8 +11,22 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import express from 'express';
 import dotenv from 'dotenv';
 import axios from 'axios';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+// Performance modules
+import CacheManager from './performance/cacheManager.js';
+import ParallelExecutor from './performance/parallelExecutor.js';
+import PerformanceMonitor from './performance/performanceMonitor.js';
+import CacheStrategies from './performance/cacheStrategies.js';
+import CacheWarmer from './performance/cacheWarmer.js';
 
 dotenv.config();
+
+// Get __dirname equivalent in ES modules
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 class OutreachMCPServer {
   constructor() {
@@ -25,8 +39,45 @@ class OutreachMCPServer {
       },
     });
 
+    // Initialize performance optimization components
+    this.initializePerformanceOptimization();
+    
     this.setupToolHandlers();
     this.setupErrorHandling();
+  }
+
+  initializePerformanceOptimization() {
+    // Load configuration
+    const configPath = path.join(__dirname, '..', 'config', 'performanceOptimization.json');
+    let config = {};
+    
+    try {
+      if (fs.existsSync(configPath)) {
+        config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+      }
+    } catch (error) {
+      console.warn('Failed to load performance config, using defaults:', error.message);
+    }
+    
+    // Initialize components only if enabled
+    if (config.features?.enableCache !== false) {
+      this.cacheManager = new CacheManager(config.cache || {});
+      this.cacheStrategies = new CacheStrategies();
+      console.log('Cache manager initialized');
+    }
+    
+    if (config.features?.enableParallelProcessing !== false) {
+      this.parallelExecutor = new ParallelExecutor(config.parallel || {});
+      console.log('Parallel executor initialized');
+    }
+    
+    if (config.features?.enableMonitoring !== false) {
+      this.performanceMonitor = new PerformanceMonitor(config.monitoring || {});
+      console.log('Performance monitor initialized');
+    }
+    
+    // Cache warmer will be initialized after OAuth is ready
+    this.performanceConfig = config;
   }
 
   // Create Outreach API client with access token
@@ -1060,6 +1111,50 @@ class OutreachMCPServer {
             type: 'object',
             properties: {}
           }
+        },
+        
+        // PERFORMANCE MONITORING
+        {
+          name: 'get_cache_stats',
+          description: 'Get cache performance statistics',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'get_performance_report',
+          description: 'Get detailed performance metrics report',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              timeRange: { type: 'number', description: 'Time range in milliseconds (optional)' }
+            }
+          }
+        },
+        {
+          name: 'clear_cache',
+          description: 'Clear cache entries',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              pattern: { type: 'string', description: 'Pattern to match cache keys (optional, clears all if not provided)' }
+            }
+          }
+        },
+        {
+          name: 'warm_cache',
+          description: 'Warm cache with common queries',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              priorities: { 
+                type: 'array', 
+                items: { type: 'string' },
+                description: 'Priority levels to warm: high, medium, low' 
+              }
+            }
+          }
         }
       ]
     };
@@ -1067,7 +1162,57 @@ class OutreachMCPServer {
 
   async callTool(params, outreachClient) {
     const { name, arguments: args = {} } = params;
+    
+    // Start performance monitoring if enabled
+    let performanceId = null;
+    if (this.performanceMonitor) {
+      performanceId = this.performanceMonitor.startOperation(name, { args });
+    }
 
+    try {
+      // Check if this operation should be cached
+      if (this.cacheManager && this.cacheStrategies) {
+        const shouldCache = this.cacheStrategies.shouldCache(name);
+        
+        if (shouldCache) {
+          const cacheKey = this.cacheStrategies.generateCacheKey(name, args);
+          const ttl = this.cacheStrategies.getTTL(name);
+          
+          // Try to get from cache
+          const cachedResult = await this.cacheManager.get(
+            cacheKey,
+            async () => this.executeToolOperation(name, args, outreachClient),
+            { ttl, useStaleOnError: true }
+          );
+          
+          // End performance monitoring
+          if (performanceId) {
+            this.performanceMonitor.endOperation(performanceId, 'success', { cached: true });
+          }
+          
+          return cachedResult;
+        }
+      }
+      
+      // Execute without cache
+      const result = await this.executeToolOperation(name, args, outreachClient);
+      
+      // End performance monitoring
+      if (performanceId) {
+        this.performanceMonitor.endOperation(performanceId, 'success', { cached: false });
+      }
+      
+      return result;
+    } catch (error) {
+      // End performance monitoring with error
+      if (performanceId) {
+        this.performanceMonitor.endOperation(performanceId, 'error', { error: error.message });
+      }
+      throw error;
+    }
+  }
+  
+  async executeToolOperation(name, args, outreachClient) {
     try {
       switch (name) {
         // ACCOUNTS
@@ -1426,7 +1571,59 @@ class OutreachMCPServer {
             throw new Error('Maximum 500 prospects allowed per bulk search');
           }
           
-          // Dynamic concurrency based on list size
+          // Use enhanced parallel executor if available
+          if (this.parallelExecutor) {
+            const tasks = prospects.map(prospect => () =>
+              fastMode 
+                ? this.fastProspectSearch(prospect, outreachClient)
+                : this.simpleProspectSearch(prospect, outreachClient)
+            );
+            
+            const executionResult = await this.parallelExecutor.executeParallel(tasks, {
+              maxConcurrent: concurrency,
+              batchSize: Math.min(20, Math.ceil(prospects.length / 10)),
+              progressCallback: progressCallback ? (progress) => {
+                console.log(`Progress: ${progress.processed}/${progress.total} prospects (${progress.percentage}%)`);
+                if (progressCallback) progressCallback(progress);
+              } : undefined
+            });
+            
+            // Format results to match expected structure
+            const results = [];
+            let index = 0;
+            
+            for (const result of executionResult.results) {
+              results.push(result);
+              index++;
+            }
+            
+            for (const error of executionResult.errors) {
+              results.push({
+                inputData: prospects[results.length],
+                status: 'error',
+                confidence: 0,
+                matchedProspects: [],
+                searchStrategy: 'none',
+                attempts: error.error?.retries || 0,
+                error: error.message || 'Unknown error'
+              });
+            }
+            
+            const summary = {
+              totalSearched: prospects.length,
+              successful: results.filter(r => r.status === 'found').length,
+              notFound: results.filter(r => r.status === 'not_found').length,
+              multipleMatches: results.filter(r => r.status === 'multiple_candidates').length,
+              keywordMatches: results.filter(r => r.searchStrategy && r.searchStrategy.includes('keyword')).length,
+              averageConfidence: results.length > 0 ? results.reduce((sum, r) => sum + (r.confidence || 0), 0) / results.length : 0,
+              processingTimeMs: executionResult.duration,
+              performanceMetrics: executionResult.metrics
+            };
+            
+            return this.formatResponse('bulkSearchResults', { summary, results });
+          }
+          
+          // Fallback to original implementation if parallel executor not available
           const optimalConcurrency = Math.min(
             concurrency,
             prospects.length >= 100 ? 15 : prospects.length >= 50 ? 12 : 10
@@ -1436,7 +1633,6 @@ class OutreachMCPServer {
           const results = [];
           let processedCount = 0;
           
-          // Process prospects in optimized batches
           for (let i = 0; i < prospects.length; i += optimalConcurrency) {
             const batch = prospects.slice(i, i + optimalConcurrency);
             const batchPromises = batch.map(prospect => 
@@ -1448,12 +1644,10 @@ class OutreachMCPServer {
             const batchResults = await Promise.allSettled(batchPromises);
             processedCount += batch.length;
             
-            // Progress reporting for large lists
             if (prospects.length >= 50 && processedCount % 25 === 0) {
               console.log(`Progress: ${processedCount}/${prospects.length} prospects processed (${Math.round(processedCount/prospects.length*100)}%)`);
             }
             
-            // Convert Promise.allSettled results to our format
             batchResults.forEach((result, index) => {
               if (result.status === 'fulfilled') {
                 results.push(result.value);
@@ -1800,6 +1994,58 @@ class OutreachMCPServer {
         case 'get_current_user': {
           const response = await outreachClient.get('/users/me');
           return this.formatResponse('currentUser', response.data.data);
+        }
+        
+        // PERFORMANCE MONITORING TOOLS
+        case 'get_cache_stats': {
+          if (!this.cacheManager) {
+            return this.formatResponse('error', { message: 'Cache is not enabled' });
+          }
+          const stats = this.cacheManager.getStats();
+          return this.formatResponse('cacheStats', stats);
+        }
+        
+        case 'get_performance_report': {
+          if (!this.performanceMonitor) {
+            return this.formatResponse('error', { message: 'Performance monitoring is not enabled' });
+          }
+          const report = this.performanceMonitor.getPerformanceReport(args.timeRange);
+          return this.formatResponse('performanceReport', report);
+        }
+        
+        case 'clear_cache': {
+          if (!this.cacheManager) {
+            return this.formatResponse('error', { message: 'Cache is not enabled' });
+          }
+          const cleared = args.pattern 
+            ? this.cacheManager.invalidate(args.pattern)
+            : this.cacheManager.clear();
+          return this.formatResponse('cacheCleared', { 
+            cleared, 
+            pattern: args.pattern || 'all',
+            message: `Cleared ${cleared} cache entries`
+          });
+        }
+        
+        case 'warm_cache': {
+          if (!this.cacheWarmer) {
+            // Initialize cache warmer if not already done
+            if (this.cacheManager && outreachClient) {
+              const CacheWarmer = (await import('./performance/cacheWarmer.js')).default;
+              this.cacheWarmer = new CacheWarmer(
+                this.cacheManager, 
+                outreachClient,
+                this.performanceConfig?.warming || {}
+              );
+            } else {
+              return this.formatResponse('error', { message: 'Cache warming is not available' });
+            }
+          }
+          
+          const result = await this.cacheWarmer.warmCache({
+            priorities: args.priorities || ['high', 'medium']
+          });
+          return this.formatResponse('cacheWarmed', result);
         }
 
         case 'create_sequence_manual_setup': {
